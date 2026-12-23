@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "id_token_parser"
-version = "0.2.5"
+version = "0.3.0"
 dependencies = [
  "base64 0.23.1",
  "fibre_http",
