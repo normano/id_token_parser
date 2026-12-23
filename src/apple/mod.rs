@@ -105,7 +105,7 @@ use super::*;
   use httpmock::{Method::GET, MockServer};
   use jsonwebtoken::{encode, Algorithm, EncodingKey, Header};
   use once_cell::sync::Lazy;
-  use rand::{Rng, SeedableRng, rng, rngs::StdRng};
+  use rand::{RngExt, SeedableRng, rng, rngs::StdRng};
   use rsa::{pkcs1::EncodeRsaPrivateKey, traits::PublicKeyParts, RsaPrivateKey};
   use serde::{Deserialize, Serialize};
   use tracing::{debug, info, level_filters::LevelFilter};

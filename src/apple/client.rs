@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use fibre_http::AsyncClient;
 use jsonwebtoken::{Algorithm, EncodingKey, Header, encode};
 use parking_lot::RwLock;
-use reqwest::Client;
 use serde::{Deserialize, Serialize};
 
 use super::error::{Error, Result};
@@ -147,7 +147,7 @@ pub struct AppleSignIn {
   redirect_uri: Option<String>,
   // Optional: Only needed if signing requests (Revoke/Exchange)
   generator: Option<AppleClientSecretGenerator>,
-  http_client: Client,
+  http_client: AsyncClient,
 }
 
 impl AppleSignIn {
@@ -159,7 +159,7 @@ impl AppleSignIn {
       client_id,
       redirect_uri: None,
       generator: None,
-      http_client: Client::new(),
+      http_client: AsyncClient::new(),
     }
   }
 
@@ -194,23 +194,13 @@ impl AppleSignIn {
       params.push(("redirect_uri", uri));
     }
 
-    let res = self
-      .http_client
-      .post(Self::APPLE_AUTH_URL)
-      .form(&params)
-      .send()
-      .await
-      .map_err(|e| Error::ClientError(e.to_string()))?;
+    let answer = self.post_form(Self::APPLE_AUTH_URL, &params).await?;
 
-    if !res.status().is_success() {
-      let body = res.text().await.unwrap_or_default();
-      return Err(Error::ClientError(format!("Apple Auth Failed: {}", body)));
+    if !answer.success {
+      return Err(Error::ClientError(format!("Apple Auth Failed: {}", answer.body)));
     }
 
-    res
-      .json::<AppleTokenResponse>()
-      .await
-      .map_err(|e| Error::ClientError(e.to_string()))
+    serde_json::from_str::<AppleTokenResponse>(&answer.body).map_err(|e| Error::ClientError(e.to_string()))
   }
 
   pub async fn revoke_token(
@@ -228,19 +218,102 @@ impl AppleSignIn {
       // type_hint is optional, Apple auto-detects
     ];
 
+    let answer = self.post_form(Self::APPLE_REVOKE_URL, &params).await?;
+
+    if !answer.success {
+      return Err(Error::ClientError(format!("Apple Revoke Failed: {}", answer.body)));
+    }
+
+    Ok(())
+  }
+
+  /// Posts `params` as a form. A failed answer is returned with whatever of its body could be
+  /// read. A successful answer whose body cannot be read is an error.
+  async fn post_form(&self, url: &str, params: &[(&str, &str)]) -> Result<FormAnswer> {
     let res = self
       .http_client
-      .post(Self::APPLE_REVOKE_URL)
-      .form(&params)
+      .post(url)
+      .form(params)
       .send()
       .await
       .map_err(|e| Error::ClientError(e.to_string()))?;
 
-    if !res.status().is_success() {
-      let body = res.text().await.unwrap_or_default();
-      return Err(Error::ClientError(format!("Apple Revoke Failed: {}", body)));
+    let success = res.status().is_success();
+    match (success, res.text().await) {
+      (true, Ok(body)) => Ok(FormAnswer { success, body }),
+      (true, Err(e)) => Err(Error::ClientError(e.to_string())),
+      (false, body) => Ok(FormAnswer {
+        success,
+        body: body.unwrap_or_default(),
+      }),
     }
+  }
+}
 
-    Ok(())
+struct FormAnswer {
+  success: bool,
+  body: String,
+}
+
+#[cfg(test)]
+mod tests {
+  use httpmock::MockServer;
+  use httpmock::Method::POST;
+
+  use super::{AppleSignIn, Error};
+
+  #[tokio::test]
+  async fn a_form_post_sends_its_fields_url_encoded() {
+    let server = MockServer::start();
+    let mock = server.mock(|when, then| {
+      when
+        .method(POST)
+        .path("/auth/token")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("client_id=com.example.app&token=a+b%26c");
+      then.status(200).body("{}");
+    });
+
+    let answer = AppleSignIn::new("com.example.app".to_string())
+      .post_form(
+        &server.url("/auth/token"),
+        &[("client_id", "com.example.app"), ("token", "a b&c")],
+      )
+      .await
+      .unwrap();
+
+    mock.assert();
+    assert!(answer.success);
+    assert_eq!(answer.body, "{}");
+  }
+
+  #[tokio::test]
+  async fn a_failed_form_post_returns_the_body_of_the_answer() {
+    let server = MockServer::start();
+    server.mock(|when, then| {
+      when.method(POST).path("/auth/revoke");
+      then.status(400).body(r#"{"error":"invalid_grant"}"#);
+    });
+
+    let answer = AppleSignIn::new("com.example.app".to_string())
+      .post_form(&server.url("/auth/revoke"), &[("token", "t")])
+      .await
+      .unwrap();
+
+    assert!(!answer.success);
+    assert_eq!(answer.body, r#"{"error":"invalid_grant"}"#);
+  }
+
+  #[tokio::test]
+  async fn a_form_post_to_a_closed_port_is_a_client_error() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/auth/token", listener.local_addr().unwrap());
+    drop(listener);
+
+    let result = AppleSignIn::new("com.example.app".to_string())
+      .post_form(&url, &[("token", "t")])
+      .await;
+
+    assert!(matches!(result, Err(Error::ClientError(_))));
   }
 }

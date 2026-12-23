@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use fibre_http::AsyncClient;
+use http::header::{HeaderMap, CACHE_CONTROL};
 use jsonwebtoken::errors::Error;
 use jsonwebtoken::DecodingKey;
-use reqwest::header::CACHE_CONTROL;
-use reqwest::Client;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -27,12 +27,21 @@ pub enum AppleKeyProviderError {
   CreateKeyError(Error),
 }
 
-#[derive(Debug)]
 pub struct ApplePublicKeyProvider {
   url: String,
   keys: HashMap<String, KeyComponents>,
   expiration_time: Option<Instant>,
-  client: Client,
+  client: AsyncClient,
+}
+
+impl std::fmt::Debug for ApplePublicKeyProvider {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("ApplePublicKeyProvider")
+      .field("url", &self.url)
+      .field("keys", &self.keys)
+      .field("expiration_time", &self.expiration_time)
+      .finish_non_exhaustive()
+  }
 }
 
 impl ApplePublicKeyProvider {
@@ -41,12 +50,11 @@ impl ApplePublicKeyProvider {
       url: public_key_url.to_owned(),
       keys: Default::default(),
       expiration_time: None,
-      client: Client::new(),
+      client: AsyncClient::new(),
     }
   }
 
   pub async fn reload(&mut self) -> Result<(), AppleKeyProviderError> {
-    // Send GET request using reqwest
     let res = self.client.get(&self.url).send().await;
 
     match res {
@@ -75,7 +83,7 @@ impl ApplePublicKeyProvider {
     }
   }
 
-  fn parse_expiration_time(headers: &reqwest::header::HeaderMap) -> Option<Instant> {
+  fn parse_expiration_time(headers: &HeaderMap) -> Option<Instant> {
     if let Some(cache_control_value) = headers.get(CACHE_CONTROL) {
       let cache_control_str = cache_control_value.to_str().ok()?;
       if let Some(max_age) = Self::parse_max_age(cache_control_str) {

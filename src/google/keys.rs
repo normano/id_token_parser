@@ -1,10 +1,10 @@
 use std::collections::HashMap;
 use std::time::{Instant, Duration};
 
+use fibre_http::AsyncClient;
+use http::header::{HeaderMap, CACHE_CONTROL};
 use jsonwebtoken::DecodingKey;
 use jsonwebtoken::errors::Error;
-use reqwest::Client;
-use reqwest::header::CACHE_CONTROL;
 use serde::Deserialize;
 use thiserror::Error;
 
@@ -49,9 +49,8 @@ impl GooglePublicKeyProvider {
   }
 
   pub async fn reload(&mut self) -> Result<(), GoogleKeyProviderError> {
-    let client = Client::new();
+    let client = AsyncClient::new();
 
-    // Send GET request using reqwest
     let res = client.get(&self.url).send().await;
 
     match res {
@@ -80,7 +79,7 @@ impl GooglePublicKeyProvider {
     }
   }
 
-  fn parse_expiration_time(headers: &reqwest::header::HeaderMap) -> Option<Instant> {
+  fn parse_expiration_time(headers: &HeaderMap) -> Option<Instant> {
     if let Some(cache_control_value) = headers.get(CACHE_CONTROL) {
       let cache_control_str = cache_control_value.to_str().ok()?;
       if let Some(max_age) = Self::parse_max_age(cache_control_str) {
@@ -134,7 +133,7 @@ mod tests {
 
   use httpmock::MockServer;
   use once_cell::sync::Lazy;
-use rand::Rng;
+use rand::RngExt;
 
   use super::{GoogleKeyProviderError, GooglePublicKeyProvider};
 

@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::prelude::*;
 use httpmock::MockServer;
 use jsonwebtoken::{Algorithm, EncodingKey, Header};
-use rand::{rng, Rng};
+use rand::{rng, RngExt};
 use rsa::{traits::PublicKeyParts, RsaPrivateKey};
 use rsa::pkcs1::EncodeRsaPrivateKey;
 use serde::{Deserialize, Serialize};
